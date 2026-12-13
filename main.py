@@ -2,6 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from app_config import get_default_save_dir
 from core.image_io import list_images_in_directory
 from core.pipeline import analyze_image_file
 from reporting.excel_exporter import export_excel_report, export_profile_csv
@@ -52,7 +53,7 @@ def run_cli_batch(input_dir: Path, output_dir: Path, max_visuals: int = 12) -> i
 def main() -> int:
     parser = argparse.ArgumentParser(description="OM Cross-Section Analyzer (v2.1 MVP)")
     parser.add_argument("--batch-input", type=str, default=None, help="Run headless CLI batch analysis on folder")
-    parser.add_argument("--output-dir", type=str, default="outputs", help="Output directory for CLI batch mode")
+    parser.add_argument("--output-dir", type=str, default=str(get_default_save_dir() / "OM_outputs"), help="Output directory for CLI batch mode")
     parser.add_argument("--max-visuals", type=int, default=12, help="Max overlay/profile PNGs to save in CLI batch mode")
     args = parser.parse_args()
 

@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox, QTabWidget
 
+from app_config import get_default_save_dir
 from core.image_io import list_images_in_directory, load_microscope_image
 from core.models import ImageAnalysisRecord
 from core.pipeline import analyze_image_file
@@ -75,7 +76,7 @@ class MainWindow(QMainWindow):
         self.batch_tab.set_data(self.records, self.images)
 
     def _on_open_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "현미경 이미지 폴더 선택")
+        folder = QFileDialog.getExistingDirectory(self, "현미경 이미지 폴더 선택", str(get_default_save_dir()))
         if not folder:
             return
         files = list_images_in_directory(folder, recursive=True)
@@ -88,20 +89,22 @@ class MainWindow(QMainWindow):
 
     def _on_open_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
-            self, "현미경 이미지 선택", "", "Images (*.tif *.tiff *.png *.bmp *.jpg *.jpeg)"
+            self, "현미경 이미지 선택", str(get_default_save_dir()), "Images (*.tif *.tiff *.png *.bmp *.jpg *.jpeg)"
         )
         if files:
             self.load_image_paths([Path(f) for f in files])
 
     def _on_save_project(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "프로젝트 저장", "om_project.json", "JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "프로젝트 저장", str(get_default_save_dir() / "om_project.json"), "JSON (*.json)"
+        )
         if not path:
             return
         payload = {"version": "2.1", "records": [r.to_project_dict() for r in self.records]}
         Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
     def _on_load_project(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "프로젝트 불러오기", "", "JSON (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self, "프로젝트 불러오기", str(get_default_save_dir()), "JSON (*.json)")
         if not path:
             return
         payload = json.loads(Path(path).read_text(encoding="utf-8"))

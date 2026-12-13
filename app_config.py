@@ -8,6 +8,16 @@ import matplotlib.pyplot as plt
 APP_DIR = Path(__file__).resolve().parent
 CALIBRATION_PRESETS_PATH = APP_DIR / "calibration_presets.json"
 
+
+def get_default_save_dir() -> Path:
+    """Return default save/export directory (~/LGES if available, else parent LGES folder)."""
+    home_lges = Path.home() / "LGES"
+    if home_lges.exists():
+        return home_lges
+    if APP_DIR.parent.name == "LGES":
+        return APP_DIR.parent
+    return home_lges
+
 DEFAULT_MARGIN_PCT = 4.0
 DEFAULT_THETA_DEG = 10.0
 SYMMETRY_WARN_PCT = 20.0

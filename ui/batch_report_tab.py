@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app_config import STANDARD_BICELL_REPORT_SLOTS
+from app_config import STANDARD_BICELL_REPORT_SLOTS, get_default_save_dir
 from core.models import ImageAnalysisRecord
 from core.profile_analyzer import estimate_cutting_angle_reference
 from reporting.batch_aggregator import aggregate_batches, evaluate_manual_agreement
@@ -155,7 +155,7 @@ class BatchReportTab(QWidget):
         )
 
     def _on_export_dialog(self) -> None:
-        out_dir = QFileDialog.getExistingDirectory(self, "내보내기 폴더 선택")
+        out_dir = QFileDialog.getExistingDirectory(self, "내보내기 폴더 선택", str(get_default_save_dir()))
         if not out_dir:
             return
         xlsx_path = self.export_all_to_directory(Path(out_dir))
