@@ -7,3 +7,7 @@ outputs/
 *.egg-info/
 .venv/
 venv/
+models/*.pkl
+models/*.onnx
+build/
+dist/

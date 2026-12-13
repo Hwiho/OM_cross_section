@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>OM Cross-Section Analyzer (v2.1 Web UI)</title>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  body { margin: 0; background: #f5f6f8; color: #1d1d1f; }
+  header { background: #1f4e78; color: #fff; padding: 10px 18px; display: flex; justify-content: space-between; align-items: center; }
+  header h1 { margin: 0; font-size: 16px; }
+  .tabs { display: flex; gap: 6px; }
+  .tab-btn { background: rgba(255,255,255,0.18); color: #fff; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .tab-btn.active { background: #fff; color: #1f4e78; font-weight: 700; }
+  .tab-pane { display: none; height: calc(100vh - 48px); }
+  .tab-pane.active { display: flex; }
+  .sidebar { width: 310px; background: #fff; border-right: 1px solid #ddd; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .center { flex: 1; display: flex; flex-direction: column; background: #222; position: relative; overflow: hidden; }
+  .toolbar { background: #2d2d2f; color: #fff; padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+  .toolbar button, .toolbar select { padding: 4px 8px; border-radius: 4px; border: 1px solid #555; background: #3c3c40; color: #fff; cursor: pointer; font-size: 12px; }
+  .toolbar button:hover { background: #505056; }
+  #canvasWrap { flex: 1; position: relative; overflow: hidden; }
+  #mainCanvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .inspector { width: 390px; background: #fff; border-left: 1px solid #ddd; padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+  .card { border: 1px solid #e2e4e8; border-radius: 6px; padding: 8px; background: #fafbfc; }
+  .card h3 { margin: 0 0 6px 0; font-size: 13px; color: #1f4e78; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th, td { border-bottom: 1px solid #e6e8ec; padding: 4px 5px; text-align: left; }
+  th { background: #eef2f7; }
+  tr.selected { background: #dcebff; }
+  tr:hover { background: #f0f6ff; cursor: pointer; }
+  input[type="text"], input[type="number"], select { padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; }
+  .btn-primary { background: #1f4e78; color: #fff; border: none; padding: 6px 10px; border-radius: 4px; cursor: pointer; font-size: 12px; }
+  .btn-primary:hover { background: #163a5a; }
+  .row { display: flex; gap: 6px; align-items: center; margin-bottom: 5px; }
+  .qc-box { background: #fff8e6; border: 1px solid #ffd666; padding: 6px; border-radius: 4px; font-size: 11.5px; white-space: pre-line; }
+  .tab2-wrap { width: 100%; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  img.chart { width: 100%; border: 1px solid #ddd; border-radius: 4px; background: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>OM Cross-Section Analyzer (v2.1 Web UI — 오프라인 지원)</h1>
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab(1)">1. 단면 측정 &amp; 스플라인 검수</button>
+    <button class="tab-btn" onclick="switchTab(2)">2. 배치 집계·검증 &amp; Excel 내보내기</button>
+  </div>
+</header>
+
+<div id="tab1" class="tab-pane active">
+  <div class="sidebar">
+    <div class="card">
+      <h3>폴더 / 프로젝트 불러오기</h3>
+      <div class="row"><input id="folderInput" type="text" style="flex:1" placeholder="이미지 폴더 경로"></div>
+      <div class="row">
+        <input id="globInput" type="text" value="*" style="width:90px" title="파일 필터 예: *_x300.jpg">
+        <button class="btn-primary" onclick="loadFolder()">폴더 일괄 분석</button>
+      </div>
+      <div class="row"><input id="projInput" type="text" style="flex:1" placeholder="프로젝트 .json 경로"></div>
+      <div class="row">
+        <button onclick="loadProject(false)">불러오기</button>
+        <button onclick="loadProject(true)">병합 추가</button>
+        <button onclick="saveProject()">저장(.json)</button>
+      </div>
+    </div>
+    <div style="flex:1; overflow-y:auto;">
+      <table id="imgTable">
+        <thead><tr><th>포함</th><th>파일명</th><th>배율</th><th>QC</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="center">
+    <div class="toolbar">
+      <span>도구:</span>
+      <select id="toolSelect">
+        <option value="spline">스플라인 제어점 드래그</option>
+        <option value="pan">화면 이동 (팬)</option>
+        <option value="exclusion">결함 제외 ROI 박스</option>
+        <option value="scale_2pt">수동 2점 스케일 보정</option>
+      </select>
+      <button onclick="fitView()">화면 맞춤</button>
+      <button onclick="sendAction('redetect')">자동 재탐색</button>
+      <button id="btnML" onclick="sendAction('ml_predict')">ML 플러그인 보정</button>
+      <button onclick="sendAction('add_boundary')">+ 경계선</button>
+      <button onclick="sendAction('del_boundary')">- 경계선</button>
+      <button onclick="sendAction('clear_rois')">수동 ROI 초기화</button>
+    </div>
+    <div id="canvasWrap"><canvas id="mainCanvas"></canvas></div>
+  </div>
+
+  <div class="inspector">
+    <div class="card">
+      <h3>측정 설정 및 보정</h3>
+      <div class="row"><span>프리셋:</span><select id="presetSel" style="flex:1" onchange="updateSettings()"></select></div>
+      <div class="row">
+        <span>모드:</span>
+        <select id="modeSel" onchange="updateSettings()">
+          <option value="A">모드 A (×cos θ)</option>
+          <option value="B">모드 B (무보정)</option>
+        </select>
+        <span>θ(°):</span><input id="thetaInp" type="number" step="0.5" value="10" style="width:60px" onchange="updateSettings()">
+      </div>
+      <div class="row">
+        <span>가로 X(%):</span>
+        <input id="xStartInp" type="number" min="0" max="45" step="1" value="4" style="width:58px" onchange="updateXRange()">
+        <span>~</span>
+        <input id="xEndInp" type="number" min="55" max="100" step="1" value="96" style="width:58px" onchange="updateXRange()">
+        <span id="scaleLbl" style="margin-left:auto;color:#555;"></span>
+      </div>
+      <div id="qcBox" class="qc-box">이미지를 선택하세요.</div>
+    </div>
+
+    <div class="card">
+      <h3>층별 두께 (경계간 기본 / 공극제외)</h3>
+      <table id="layerTable">
+        <thead><tr><th>층명</th><th>경계간(μm)</th><th>공극제외</th><th>유효폭</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div id="etchBox" style="margin-top:6px;font-size:11.5px;color:#333;"></div>
+    </div>
+
+    <div class="card">
+      <h3>연속 두께 · 식각 프로파일</h3>
+      <img id="profileImg" class="chart" alt="profile">
+    </div>
+  </div>
+</div>
+
+<div id="tab2" class="tab-pane">
+  <div class="tab2-wrap">
+    <div class="card">
+      <h3>배치별 통합 요약 (유효 측정 폭 가중 평균 ± 셀 내 위치 간 표준편차)</h3>
+      <table id="batchTable">
+        <thead><tr><th>배치명</th><th>셀/이미지</th><th>유효폭(μm)</th><th>상부양극(비식각)</th><th>상부SE</th><th>하부SE</th><th>하부양극(비식각)</th><th>평균LOD</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div id="batchNote" style="margin-top:6px;font-size:12px;color:#444;"></div>
+      <div style="margin-top:8px;"><img id="batchCmpImg" class="chart" style="max-width:860px;" alt="batch comparison"></div>
+    </div>
+
+    <div class="card">
+      <h3>참고용 절단각 역산 계산기 (C4 — θ에 자동 적용되지 않음)</h3>
+      <div class="row">
+        <span>실측 총두께(μm):</span><input id="invGauge" type="number" value="290" style="width:90px">
+        <span>영상 겉보기 총두께(μm):</span><input id="invRaw" type="number" value="296" style="width:90px">
+        <button class="btn-primary" onclick="calcInverseAngle()">참고각 계산</button>
+        <span id="invRes" style="font-weight:600;"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>기존 현미경 SW 수작업 측정값 대조 검증 (Bland-Altman, N19)</h3>
+      <div class="row">
+        <span>자동값(쉼표구분):</span><input id="baAuto" type="text" value="40.2, 39.8, 41.0" style="width:180px">
+        <span>수작업값(쉼표구분):</span><input id="baManual" type="text" value="40.0, 40.0, 40.5" style="width:180px">
+        <button class="btn-primary" onclick="calcBlandAltman()">일치도 계산</button>
+      </div>
+      <div id="baRes" style="margin:6px 0;font-weight:600;"></div>
+      <img id="baImg" class="chart" style="max-width:600px;display:none;" alt="Bland-Altman">
+    </div>
+
+    <div class="card">
+      <h3>통합 Excel (.xlsx) + 프로젝트 JSON + CSV + PNG 일괄 내보내기</h3>
+      <div class="row">
+        <span>출력 폴더:</span><input id="exportDir" type="text" style="flex:1">
+        <button class="btn-primary" onclick="exportAll()">LGES 폴더로 전체 내보내기</button>
+        <a id="dlLink" href="/api/export/download_xlsx" style="display:none;margin-left:8px;font-weight:700;">Excel 바로 다운로드</a>
+      </div>
+      <div id="exportMsg" style="font-size:12px;color:#1f4e78;"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+let appState = { records: [], colors: [], presets: {}, default_save_dir: "" };
+let currentIdx = -1;
+let currentRec = null;
+let bgImage = new Image();
+let scale = 1.0, offsetX = 0, offsetY = 0;
+let draggingPt = null, isPanning = false, panStart = null, rectStart = null, rectCur = null, scalePts = [];
+
+const canvas = document.getElementById("mainCanvas");
+const ctx = canvas.getContext("2d");
+
+function switchTab(n) {
+  document.querySelectorAll(".tab-btn").forEach((b, i) => b.classList.toggle("active", i === n - 1));
+  document.getElementById("tab1").classList.toggle("active", n === 1);
+  document.getElementById("tab2").classList.toggle("active", n === 2);
+  if (n === 2) refreshBatchSummary();
+  else resizeCanvas();
+}
+
+function resizeCanvas() {
+  const wrap = document.getElementById("canvasWrap");
+  canvas.width = wrap.clientWidth;
+  canvas.height = wrap.clientHeight;
+  draw();
+}
+window.addEventListener("resize", resizeCanvas);
+
+async function init() {
+  const res = await fetch("/api/state");
+  appState = await res.json();
+  document.getElementById("folderInput").value = appState.default_save_dir;
+  document.getElementById("projInput").value = appState.default_save_dir + "/om_project.json";
+  document.getElementById("exportDir").value = appState.default_save_dir + "/OM_outputs";
+  const pSel = document.getElementById("presetSel");
+  pSel.innerHTML = "";
+  for (const [k, v] of Object.entries(appState.presets)) {
+    const opt = document.createElement("option");
+    opt.value = k; opt.textContent = v;
+    pSel.appendChild(opt);
+  }
+  document.getElementById("btnML").disabled = appState.ml_plugins.length === 0;
+  renderImageTable();
+  resizeCanvas();
+  if (appState.records.length > 0) selectRecord(0);
+}
+
+function renderImageTable() {
+  const tb = document.querySelector("#imgTable tbody");
+  tb.innerHTML = "";
+  appState.records.forEach((r, i) => {
+    const tr = document.createElement("tr");
+    if (i === currentIdx) tr.className = "selected";
+    const qcTxt = r.qc_warnings.length ? `경고(${r.qc_warnings.length})` : "정상";
+    tr.innerHTML = `<td><input type="checkbox" ${r.include_in_batch ? "checked" : ""} onclick="toggleInclude(event, ${i})"></td>
+      <td>${r.filename}</td><td>${r.mag ? "x"+r.mag : "-"}</td><td>${qcTxt}</td>`;
+    tr.onclick = () => selectRecord(i);
+    tb.appendChild(tr);
+  });
+}
+
+async function toggleInclude(ev, idx) {
+  ev.stopPropagation();
+  await fetch(`/api/record/${idx}/update`, {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ include_in_batch: ev.target.checked })
+  });
+  appState.records[idx].include_in_batch = ev.target.checked;
+}
+
+async function selectRecord(idx) {
+  currentIdx = idx;
+  renderImageTable();
+  const res = await fetch(`/api/record/${idx}`);
+  currentRec = await res.json();
+  bgImage = new Image();
+  bgImage.onload = () => { fitView(); };
+  bgImage.src = `/api/record/${idx}/image?t=${Date.now()}`;
+  updateInspectorUI();
+}
+
+function updateInspectorUI() {
+  if (!currentRec) return;
+  document.getElementById("presetSel").value = currentRec.preset_id;
+  document.getElementById("modeSel").value = currentRec.mounting_mode;
+  document.getElementById("thetaInp").value = currentRec.theta_deg;
+  if (currentRec.width > 0) {
+    document.getElementById("xStartInp").value = (currentRec.active_x_start / currentRec.width * 100).toFixed(1);
+    document.getElementById("xEndInp").value = (currentRec.active_x_end / currentRec.width * 100).toFixed(1);
+  }
+  document.getElementById("scaleLbl").textContent = currentRec.scale ? `${currentRec.scale.um_per_px.toFixed(4)} μm/px` : "-";
+  const qcLines = [currentRec.qc.focus_note, ...currentRec.qc.warnings].filter(Boolean);
+  document.getElementById("qcBox").textContent = qcLines.join("\n") || "QC 정상";
+
+  const tb = document.querySelector("#layerTable tbody");
+  tb.innerHTML = "";
+  currentRec.layer_stats.forEach(s => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${s.layer_label}</td><td>${s.corr_mean_um.toFixed(1)}±${s.corr_std_um.toFixed(1)}</td>
+      <td>${s.solid_mean_um.toFixed(1)}</td><td>${s.valid_width_um.toFixed(0)}</td>`;
+    tb.appendChild(tr);
+  });
+
+  const etchLines = Object.values(currentRec.etching_results || {}).map(
+    e => `[${e.layer_label}] 비식각 ${e.intact_mean_um}±${e.intact_std_um} μm | LOD=${e.lod_um} μm (${e.lod_pct}%) | 홈 ${e.n_grooves}개`
+  );
+  document.getElementById("etchBox").textContent = etchLines.join(" / ") || "양극 식각: 해당 없음";
+  document.getElementById("profileImg").src = `/api/record/${currentIdx}/profile_png?t=${Date.now()}`;
+}
+
+function fitView() {
+  if (!bgImage.width) return;
+  const sx = canvas.width / bgImage.width;
+  const sy = canvas.height / bgImage.height;
+  scale = Math.min(sx, sy) * 0.96;
+  offsetX = (canvas.width - bgImage.width * scale) / 2;
+  offsetY = (canvas.height - bgImage.height * scale) / 2;
+  draw();
+}
+
+function toImg(cx, cy) { return [(cx - offsetX) / scale, (cy - offsetY) / scale]; }
+function toCanv(ix, iy) { return [ix * scale + offsetX, iy * scale + offsetY]; }
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!bgImage.width || !currentRec) return;
+  ctx.drawImage(bgImage, offsetX, offsetY, bgImage.width * scale, bgImage.height * scale);
+
+  // Active X guides
+  ctx.save();
+  ctx.strokeStyle = "#00E5FF"; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+  [currentRec.active_x_start, currentRec.active_x_end].forEach(xv => {
+    const [cx] = toCanv(xv, 0);
+    ctx.beginPath(); ctx.moveTo(cx, offsetY); ctx.lineTo(cx, offsetY + bgImage.height * scale); ctx.stroke();
+  });
+  ctx.restore();
+
+  // Exclusion ROIs
+  (currentRec.exclusion_rois || []).forEach(r => {
+    const [x0, y0] = toCanv(r.x, r.y);
+    ctx.strokeStyle = r.kind === "exclusion" ? "#FF3B30" : "#FFD60A";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x0, y0, r.w * scale, r.h * scale);
+  });
+  if (rectStart && rectCur) {
+    ctx.strokeStyle = "#FF3B30"; ctx.lineWidth = 2;
+    ctx.strokeRect(rectStart[0], rectStart[1], rectCur[0] - rectStart[0], rectCur[1] - rectStart[1]);
+  }
+
+  // Boundaries
+  (currentRec.boundaries || []).forEach((b, bIdx) => {
+    const col = appState.colors[bIdx % appState.colors.length] || "#00FF00";
+    ctx.strokeStyle = col; ctx.lineWidth = 2;
+    ctx.beginPath();
+    b.control_points.forEach((pt, pi) => {
+      const [cx, cy] = toCanv(pt[0], pt[1]);
+      if (pi === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy);
+    });
+    ctx.stroke();
+    b.control_points.forEach(pt => {
+      const [cx, cy] = toCanv(pt[0], pt[1]);
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke();
+    });
+  });
+}
+
+canvas.addEventListener("wheel", ev => {
+  ev.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+  const factor = ev.deltaY < 0 ? 1.15 : 1 / 1.15;
+  offsetX = mx - (mx - offsetX) * factor;
+  offsetY = my - (my - offsetY) * factor;
+  scale *= factor;
+  draw();
+});
+
+canvas.addEventListener("mousedown", ev => {
+  if (!currentRec) return;
+  const rect = canvas.getBoundingClientRect();
+  const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+  const tool = document.getElementById("toolSelect").value;
+  if (tool === "pan") { isPanning = true; panStart = [mx - offsetX, my - offsetY]; return; }
+  if (tool === "exclusion") { rectStart = [mx, my]; rectCur = [mx, my]; return; }
+  if (tool === "scale_2pt") {
+    const [ix, iy] = toImg(mx, my);
+    scalePts.push([ix, iy]);
+    if (scalePts.length === 2) {
+      const lenUm = parseFloat(prompt("두 점 사이의 실제 길이 (μm):", "100"));
+      const [[x1, y1], [x2, y2]] = scalePts;
+      scalePts = [];
+      if (lenUm > 0) postUpdate({ two_point_scale: { x1, y1, x2, y2, length_um: lenUm } });
+    }
+    return;
+  }
+  if (tool === "spline") {
+    for (let bi = 0; bi < currentRec.boundaries.length; bi++) {
+      const pts = currentRec.boundaries[bi].control_points;
+      for (let pi = 0; pi < pts.length; pi++) {
+        const [cx, cy] = toCanv(pts[pi][0], pts[pi][1]);
+        if (Math.hypot(cx - mx, cy - my) < 9) { draggingPt = { bi, pi }; return; }
+      }
+    }
+  }
+});
+
+canvas.addEventListener("mousemove", ev => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+  if (isPanning) { offsetX = mx - panStart[0]; offsetY = my - panStart[1]; draw(); return; }
+  if (rectStart) { rectCur = [mx, my]; draw(); return; }
+  if (draggingPt && currentRec) {
+    let [ix, iy] = toImg(mx, my);
+    ix = Math.max(0, Math.min(currentRec.width - 1, ix));
+    iy = Math.max(0, Math.min(currentRec.height - 1, iy));
+    currentRec.boundaries[draggingPt.bi].control_points[draggingPt.pi] = [Math.round(ix * 10) / 10, Math.round(iy * 10) / 10];
+    draw();
+  }
+});
+
+canvas.addEventListener("mouseup", async () => {
+  if (isPanning) { isPanning = false; return; }
+  if (rectStart && rectCur) {
+    const [x1, y1] = toImg(rectStart[0], rectStart[1]);
+    const [x2, y2] = toImg(rectCur[0], rectCur[1]);
+    rectStart = null; rectCur = null;
+    const rx = Math.min(x1, x2), ry = Math.min(y1, y2), rw = Math.abs(x2 - x1), rh = Math.abs(y2 - y1);
+    if (rw > 5 && rh > 5) {
+      currentRec.exclusion_rois.push({ x: rx, y: ry, w: rw, h: rh, kind: "exclusion", label: "결함 제외" });
+      await postUpdate({ exclusion_rois: currentRec.exclusion_rois });
+    }
+    return;
+  }
+  if (draggingPt) {
+    draggingPt = null;
+    await postUpdate({ boundaries: currentRec.boundaries });
+  }
+});
+
+async function postUpdate(payload) {
+  if (currentIdx < 0) return;
+  const res = await fetch(`/api/record/${currentIdx}/update`, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
+  });
+  currentRec = await res.json();
+  draw();
+  updateInspectorUI();
+}
+
+function sendAction(action) { postUpdate({ action }); }
+function updateSettings() {
+  postUpdate({
+    preset_id: document.getElementById("presetSel").value,
+    mounting_mode: document.getElementById("modeSel").value,
+    theta_deg: parseFloat(document.getElementById("thetaInp").value),
+  });
+}
+function updateXRange() {
+  if (!currentRec || !currentRec.width) return;
+  postUpdate({
+    active_x_start: currentRec.width * parseFloat(document.getElementById("xStartInp").value) / 100,
+    active_x_end: currentRec.width * parseFloat(document.getElementById("xEndInp").value) / 100,
+  });
+}
+
+async function loadFolder() {
+  await fetch("/api/load_folder", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ folder_path: document.getElementById("folderInput").value, glob: document.getElementById("globInput").value })
+  });
+  await init();
+}
+async function loadProject(merge) {
+  await fetch("/api/load_project", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ project_path: document.getElementById("projInput").value, merge })
+  });
+  await init();
+}
+async function saveProject() {
+  const res = await fetch("/api/save_project", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ project_path: document.getElementById("projInput").value })
+  });
+  const d = await res.json();
+  alert("저장 완료: " + d.saved);
+}
+
+async function refreshBatchSummary() {
+  const res = await fetch("/api/batch/summary");
+  const data = await res.json();
+  const tb = document.querySelector("#batchTable tbody");
+  tb.innerHTML = "";
+  const notes = [];
+  (data.batches || []).forEach(b => {
+    const fmt = k => b.slots[k] && b.slots[k].weighted_mean_um != null ? `${b.slots[k].weighted_mean_um}±${b.slots[k].location_std_um}` : "-";
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${b.batch_id}</td><td>${b.n_cells}셀/${b.n_images}장</td><td>${b.total_valid_width_um}</td>
+      <td>${fmt("upper_cathode_intact")}</td><td>${fmt("upper_se")}</td><td>${fmt("lower_se")}</td>
+      <td>${fmt("lower_cathode_intact")}</td><td>${b.mean_lod_um ?? "-"}</td>`;
+    tb.appendChild(tr);
+    notes.push(`[${b.batch_id}] ${b.stat_note}`);
+  });
+  document.getElementById("batchNote").textContent = notes.join("\n");
+  document.getElementById("batchCmpImg").src = `/api/batch/comparison_png?t=${Date.now()}`;
+}
+
+async function calcInverseAngle() {
+  const res = await fetch("/api/tools/inverse_angle", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ t_gauge: parseFloat(document.getElementById("invGauge").value), t_raw: parseFloat(document.getElementById("invRaw").value) })
+  });
+  const d = await res.json();
+  document.getElementById("invRes").textContent = d.message;
+}
+
+async function calcBlandAltman() {
+  const parseArr = s => s.split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x));
+  const res = await fetch("/api/tools/bland_altman", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ auto: parseArr(document.getElementById("baAuto").value), manual: parseArr(document.getElementById("baManual").value) })
+  });
+  const d = await res.json();
+  if (!d.valid) { document.getElementById("baRes").textContent = d.message; return; }
+  document.getElementById("baRes").textContent = `n=${d.n} | Bias=${d.bias_um} μm | 95% LoA=[${d.loa_lower_um}, ${d.loa_upper_um}] μm | MAE=${d.mae_um} μm (${d.mape_pct}%)`;
+  const img = document.getElementById("baImg");
+  img.src = "data:image/png;base64," + d.plot_b64;
+  img.style.display = "block";
+}
+
+async function exportAll() {
+  const res = await fetch("/api/export", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ output_dir: document.getElementById("exportDir").value })
+  });
+  const d = await res.json();
+  document.getElementById("exportMsg").textContent = `내보내기 완료: ${d.xlsx_path}`;
+  document.getElementById("dlLink").style.display = "inline";
+}
+
+init();
+</script>
+</body>
+</html>

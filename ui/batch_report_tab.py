@@ -22,6 +22,7 @@ from core.models import ImageAnalysisRecord
 from core.profile_analyzer import estimate_cutting_angle_reference
 from reporting.batch_aggregator import aggregate_batches, evaluate_manual_agreement
 from reporting.excel_exporter import export_excel_report, export_profile_csv
+from reporting.multi_batch_comparator import save_batch_comparison_png
 from reporting.visualizer import save_bland_altman_png, save_overlay_png, save_profile_png
 
 
@@ -164,6 +165,9 @@ class BatchReportTab(QWidget):
     def export_all_to_directory(self, out_dir: Path, max_visuals: int = 100) -> Path:
         out_dir.mkdir(parents=True, exist_ok=True)
         xlsx_path = export_excel_report(self._records, out_dir / "OM_cross_section_report.xlsx")
+        summaries = aggregate_batches(self._records)
+        if summaries:
+            save_batch_comparison_png(summaries, out_dir / "batch_comparison_chart.png")
         csv_dir = out_dir / "profiles_csv"
         vis_dir = out_dir / "visuals_png"
         saved_vis = 0
