@@ -109,41 +109,65 @@ def test_etching_shoulder_interpolation_and_lod():
 
 
 def test_width_weighted_batch_and_multicell_excel(tmp_path: Path):
-    """M9 width-weighted mean, M10 U/L/unknown isolation, and 4-sheet Excel export (C5)."""
-    def make_rec(fn: str, preset: str, pos: str, w_um: float, se_t: float):
+    """Symmetric bicell pooling (upper/lower & partial), orientation-free etching, and 4-sheet Excel export (C5)."""
+    from core.models import EtchingLayerResult, LayerProfileStats
+
+    def make_bicell(fn: str, w_um: float, u_se: float, l_se: float, etch_side: str):
         r = ImageAnalysisRecord(
-            file_path=fn, filename=fn, batch_id="LotA", preset_id=preset, position_tag=pos,
+            file_path=fn, filename=fn, batch_id="LotA", preset_id="bicell_7layer", position_tag="full",
             scale=ScaleInfo(um_per_px=0.3425), is_cross_section=True, include_in_batch=True,
         )
-        from core.models import LayerProfileStats
-        if preset == "bicell_7layer":
-            r.layer_stats = [
-                LayerProfileStats("upper_se", "상부 SE", w_um, se_t, 1.0, se_t, 1.0, se_t, 1.0, 0.0, 0.0, 0.2),
-            ]
-        elif preset == "partial_unknown":
-            r.layer_stats = [
-                LayerProfileStats("unknown_se", "미상 SE", w_um, 99.0, 1.0, 99.0, 1.0, 99.0, 1.0, 0.0, 0.0, 0.2),
-            ]
-        elif preset == "multicell_stacked":
-            r.layer_stats = [
-                LayerProfileStats("mc_se_1", "SE #1", w_um, 42.0, 1.2, 42.0, 1.2, 42.0, 1.2, 0.0, 0.0, 0.5),
-            ]
+        r.layer_stats = [
+            LayerProfileStats("upper_cathode", "상부 양극", w_um, 70.0, 1.0, 70.0, 1.0, 70.0, 1.0, 0.0, 0.0, 0.2),
+            LayerProfileStats("upper_se", "상부 SE", w_um, u_se, 1.0, u_se, 1.0, u_se, 1.0, 0.0, 0.0, 0.2),
+            LayerProfileStats("lower_se", "하부 SE", w_um, l_se, 1.0, l_se, 1.0, l_se, 1.0, 0.0, 0.0, 0.2),
+            LayerProfileStats("lower_cathode", "하부 양극", w_um, 70.0, 1.0, 70.0, 1.0, 70.0, 1.0, 0.0, 0.0, 0.2),
+        ]
+        if etch_side == "upper":
+            r.etching_results["upper_cathode"] = EtchingLayerResult(
+                "upper_cathode", "상부 양극", 74.0, 1.0, 2.0, 2.7, 74.0, 1.0, 600.0,
+                etched_mean_um=45.0, etched_std_um=1.5, etched_width_um=200.0,
+            )
+            r.etching_results["lower_cathode"] = EtchingLayerResult(
+                "lower_cathode", "하부 양극", 74.0, 1.0, 2.0, 2.7, 74.0, 1.0, w_um,
+            )
+        else:
+            r.etching_results["upper_cathode"] = EtchingLayerResult(
+                "upper_cathode", "상부 양극", 72.0, 1.0, 2.0, 2.8, 72.0, 1.0, w_um,
+            )
+            r.etching_results["lower_cathode"] = EtchingLayerResult(
+                "lower_cathode", "하부 양극", 72.0, 1.0, 2.0, 2.8, 72.0, 1.0, 150.0,
+                etched_mean_um=40.0, etched_std_um=1.2, etched_width_um=50.0,
+            )
         return r
 
-    r1 = make_rec("img1.jpg", "bicell_7layer", "full", 800.0, 40.0)
-    r2 = make_rec("img2.jpg", "bicell_7layer", "full", 200.0, 30.0)
-    r_unk = make_rec("img3.jpg", "partial_unknown", "unknown", 200.0, 99.0)
-    r_mc = make_rec("img4.jpg", "multicell_stacked", "full", 1000.0, 42.0)
+    r1 = make_bicell("img1.jpg", 800.0, u_se=40.0, l_se=42.0, etch_side="upper")
+    r2 = make_bicell("img2.jpg", 200.0, u_se=30.0, l_se=32.0, etch_side="lower")
 
-    summaries = aggregate_batches([r1, r2, r_unk, r_mc])
+    r_partial = ImageAnalysisRecord(
+        file_path="img3.jpg", filename="img3.jpg", batch_id="LotA", preset_id="partial_unknown", position_tag="unknown",
+        scale=ScaleInfo(um_per_px=0.3425), is_cross_section=True, include_in_batch=True,
+        layer_stats=[LayerProfileStats("unknown_se", "고체전해질 SE", 400.0, 36.0, 1.0, 36.0, 1.0, 36.0, 1.0, 0.0, 0.0, 0.2)],
+    )
+    r_mc = ImageAnalysisRecord(
+        file_path="img4.jpg", filename="img4.jpg", batch_id="LotA", preset_id="multicell_stacked", position_tag="full",
+        scale=ScaleInfo(um_per_px=0.3425), is_cross_section=True, include_in_batch=True,
+        layer_stats=[LayerProfileStats("mc_se_1", "SE #1", 1000.0, 42.0, 1.2, 42.0, 1.2, 42.0, 1.2, 0.0, 0.0, 0.5)],
+    )
+
+    summaries = aggregate_batches([r1, r2, r_partial, r_mc])
     assert len(summaries) == 1
     b = summaries[0]
-    # Width-weighted mean of upper_se: (800*40 + 200*30) / 1000 = 38.0 (unknown & multicell isolated!)
-    assert abs(b["slots"]["upper_se"]["weighted_mean_um"] - 38.0) < 0.01
-    assert b["n_unknown"] == 1
+    # Pooled SE weighted mean: (800*40 + 800*42 + 200*30 + 200*32 + 400*36) / 2400 = 38.50
+    assert abs(b["slots"]["se"]["weighted_mean_um"] - 38.50) < 0.01
+    # Pooled etched cathode (orientation-free): (200*45 + 50*40) / 250 = 44.00
+    assert abs(b["slots"]["cathode_etched"]["weighted_mean_um"] - 44.00) < 0.01
+    # Pooled intact cathode: (600*74 + 800*74 + 200*72 + 150*72) / 1750 = 73.60
+    assert abs(b["slots"]["cathode_intact"]["weighted_mean_um"] - 73.60) < 0.02
+    assert b["n_partial"] == 1
     assert b["n_multicell"] == 1
 
-    xlsx = export_excel_report([r1, r2, r_unk, r_mc], tmp_path / "test_report.xlsx")
+    xlsx = export_excel_report([r1, r2, r_partial, r_mc], tmp_path / "test_report.xlsx")
     wb = openpyxl.load_workbook(xlsx)
     assert set(wb.sheetnames) == {"배치별_요약비교", "개별이미지_상세측정", "개별_식각홈_상세", "다층셀_층별상세"}
 

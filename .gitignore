@@ -11,3 +11,5 @@ models/*.pkl
 models/*.onnx
 build/
 dist/
+models/*.pt
+local_machine_config.json

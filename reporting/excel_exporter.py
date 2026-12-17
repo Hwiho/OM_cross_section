@@ -123,10 +123,10 @@ def export_excel_report(records: List[ImageAnalysisRecord], out_xlsx: str | Path
 
     for r in records:
         st_map = {s.layer_key: s for s in r.layer_stats}
-        def fmt_layer(k: str) -> str:
-            if k not in st_map:
+        def fmt_layer(k: str, fallback_k: str | None = None) -> str:
+            s = st_map.get(k) or (st_map.get(fallback_k) if fallback_k else None)
+            if s is None:
                 return "-"
-            s = st_map[k]
             return f"{s.corr_mean_um:.2f} ± {s.corr_std_um:.2f}"
 
         max_void = max((s.void_gap_max_um for s in r.layer_stats), default=0.0)
@@ -148,9 +148,9 @@ def export_excel_report(records: List[ImageAnalysisRecord], out_xlsx: str | Path
             r.tilt_deg,
             r.total_thickness_raw_um,
             r.total_thickness_corr_um,
-            fmt_layer("upper_cathode"),
-            fmt_layer("upper_se"),
-            fmt_layer("upper_anode"),
+            fmt_layer("upper_cathode", "unknown_outer"),
+            fmt_layer("upper_se", "unknown_se"),
+            fmt_layer("upper_anode", "unknown_inner"),
             fmt_layer("center_cc"),
             fmt_layer("lower_anode"),
             fmt_layer("lower_se"),

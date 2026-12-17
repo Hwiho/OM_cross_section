@@ -26,6 +26,7 @@ from core.models import ImageAnalysisRecord
 from core.profile_analyzer import analyze_profiles
 from core.qc_validator import evaluate_qc
 from core.scale_manager import calibrate_two_points
+from plugins.ml_boundary_plugin import PLUGIN_REGISTRY
 from ui.canvas_widget import CrossSectionCanvas
 
 
@@ -96,6 +97,10 @@ class InspectorTab(QWidget):
         self.btn_redetect.clicked.connect(self._on_redetect_boundaries)
         tool_row.addWidget(self.btn_redetect)
 
+        self.btn_ml_predict = QPushButton("ML 플러그인 보정")
+        self.btn_ml_predict.clicked.connect(self._on_ml_predict_boundaries)
+        tool_row.addWidget(self.btn_ml_predict)
+
         self.btn_add_bnd = QPushButton("+ 경계선")
         self.btn_add_bnd.setToolTip("다층 적층 셀 등에서 경계선 추가 (C5)")
         self.btn_add_bnd.clicked.connect(self.canvas_add_boundary)
@@ -151,12 +156,12 @@ class InspectorTab(QWidget):
         ctrl_lay.addLayout(row2)
 
         row3 = QHBoxLayout()
-        row3.addWidget(QLabel("고배율 U/L:"))
+        row3.addWidget(QLabel("단면 범위:"))
         self.pos_combo = QComboBox()
         self.pos_combo.addItem("전체 단면", "full")
         self.pos_combo.addItem("상부 (U)", "U")
         self.pos_combo.addItem("하부 (L)", "L")
-        self.pos_combo.addItem("상·하부 미상", "unknown")
+        self.pos_combo.addItem("고배율 부분 (상·하 무관)", "unknown")
         self.pos_combo.currentIndexChanged.connect(self._on_pos_changed)
         row3.addWidget(self.pos_combo)
 
@@ -329,6 +334,20 @@ class InspectorTab(QWidget):
         if img is None or rec.scale is None:
             return
         rec.boundaries = find_initial_boundaries(img, rec.scale.um_per_px, preset_id=rec.preset_id)
+        self.canvas.redraw_overlays()
+        self._recompute_current()
+
+    def _on_ml_predict_boundaries(self) -> None:
+        if self._current_idx < 0:
+            return
+        rec = self._records[self._current_idx]
+        img = self._images.get(rec.file_path)
+        if img is None or rec.scale is None:
+            return
+        plugin = PLUGIN_REGISTRY.select_plugin()
+        if plugin is None:
+            return
+        rec.boundaries = plugin.predict_boundaries(img, rec.scale.um_per_px, preset_id=rec.preset_id)
         self.canvas.redraw_overlays()
         self._recompute_current()
 

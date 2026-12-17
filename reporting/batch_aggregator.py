@@ -7,40 +7,47 @@ from app_config import STANDARD_BICELL_REPORT_SLOTS
 from core.models import ImageAnalysisRecord
 
 
-def _extract_slot_metrics(rec: ImageAnalysisRecord) -> Dict[str, Tuple[float, float, float, float]]:
-    """Map a bicell / partial-U / partial-L record to standard 9 report slots:
-    slot_key -> (valid_width_um, corr_mean_um, corr_std_um, solid_mean_um).
+def _extract_slot_metrics(rec: ImageAnalysisRecord) -> Dict[str, List[Tuple[float, float, float, float]]]:
+    """Map a symmetric bicell / partial section record to 5 unified report slots:
+    slot_key -> list of (valid_width_um, corr_mean_um, corr_std_um, solid_mean_um).
     """
-    out: Dict[str, Tuple[float, float, float, float]] = {}
-    if rec.preset_id in {"multicell_stacked", "partial_unknown"} or rec.position_tag == "unknown":
+    out: Dict[str, List[Tuple[float, float, float, float]]] = defaultdict(list)
+    if rec.preset_id == "multicell_stacked":
         return out
 
     for st in rec.layer_stats:
         if st.valid_width_um <= 0:
             continue
-        if st.layer_key in {"upper_cathode", "lower_cathode"} and st.layer_key in rec.etching_results:
-            er = rec.etching_results[st.layer_key]
-            if er.intact_width_um > 0:
-                out[f"{st.layer_key}_intact"] = (
-                    er.intact_width_um,
-                    er.intact_mean_um,
-                    er.intact_std_um,
-                    st.solid_mean_um,
-                )
-            if er.etched_width_um > 0 and er.etched_mean_um is not None:
-                out[f"{st.layer_key}_etched"] = (
-                    er.etched_width_um,
-                    er.etched_mean_um,
-                    er.etched_std_um or 0.0,
-                    st.solid_mean_um,
-                )
-        else:
-            out[st.layer_key] = (st.valid_width_um, st.corr_mean_um, st.corr_std_um, st.solid_mean_um)
+        if st.layer_key in {"upper_cathode", "lower_cathode", "unknown_outer"}:
+            if st.layer_key in rec.etching_results:
+                er = rec.etching_results[st.layer_key]
+                if er.intact_width_um > 0:
+                    out["cathode_intact"].append((
+                        er.intact_width_um,
+                        er.intact_mean_um,
+                        er.intact_std_um,
+                        st.solid_mean_um,
+                    ))
+                if er.etched_width_um > 0 and er.etched_mean_um is not None:
+                    out["cathode_etched"].append((
+                        er.etched_width_um,
+                        er.etched_mean_um,
+                        er.etched_std_um or 0.0,
+                        st.solid_mean_um,
+                    ))
+            else:
+                out["cathode_intact"].append((st.valid_width_um, st.corr_mean_um, st.corr_std_um, st.solid_mean_um))
+        elif st.layer_key in {"upper_se", "lower_se", "unknown_se"}:
+            out["se"].append((st.valid_width_um, st.corr_mean_um, st.corr_std_um, st.solid_mean_um))
+        elif st.layer_key in {"upper_anode", "lower_anode", "unknown_inner"}:
+            out["anode"].append((st.valid_width_um, st.corr_mean_um, st.corr_std_um, st.solid_mean_um))
+        elif st.layer_key == "center_cc":
+            out["center_cc"].append((st.valid_width_um, st.corr_mean_um, st.corr_std_um, st.solid_mean_um))
     return out
 
 
 def aggregate_batches(records: List[ImageAnalysisRecord]) -> List[Dict]:
-    """2-stage width-weighted batch statistics (M9) with U/L/unknown & multi-cell isolation (M10, C5)."""
+    """2-stage width-weighted batch statistics with symmetric bicell upper/lower pooling."""
     by_batch: Dict[str, List[ImageAnalysisRecord]] = defaultdict(list)
     for r in records:
         if r.include_in_batch and r.is_cross_section:
@@ -52,12 +59,14 @@ def aggregate_batches(records: List[ImageAnalysisRecord]) -> List[Dict]:
         n_cells = len(cell_ids)
         n_images = len(recs)
         n_multicell = sum(1 for r in recs if r.preset_id == "multicell_stacked")
-        n_unknown = sum(1 for r in recs if r.preset_id == "partial_unknown" or r.position_tag == "unknown")
+        n_partial = sum(1 for r in recs if r.preset_id.startswith("partial_"))
+        n_unknown = 0
 
         modes = sorted(set(r.mounting_mode for r in recs))
         thetas = sorted(set(r.theta_deg for r in recs))
 
         slot_data: Dict[str, List[Tuple[float, float, float, float]]] = defaultdict(list)
+        slot_img_counts: Dict[str, int] = defaultdict(int)
         all_lods: List[float] = []
         all_max_etch_depth: List[float] = []
         all_max_etch_rate: List[float] = []
@@ -67,8 +76,10 @@ def aggregate_batches(records: List[ImageAnalysisRecord]) -> List[Dict]:
             if r.layer_stats:
                 total_valid_width += max((s.valid_width_um for s in r.layer_stats), default=0.0)
             slots = _extract_slot_metrics(r)
-            for sk, vals in slots.items():
-                slot_data[sk].append(vals)
+            for sk, band_list in slots.items():
+                if band_list:
+                    slot_data[sk].extend(band_list)
+                    slot_img_counts[sk] += 1
             for er in r.etching_results.values():
                 if er.lod_um > 0:
                     all_lods.append(er.lod_um)
@@ -83,6 +94,7 @@ def aggregate_batches(records: List[ImageAnalysisRecord]) -> List[Dict]:
                 slot_summary[sk] = {
                     "label": slabel,
                     "n_images": 0,
+                    "n_bands": 0,
                     "total_width_um": 0.0,
                     "weighted_mean_um": None,
                     "location_std_um": None,
@@ -103,7 +115,8 @@ def aggregate_batches(records: List[ImageAnalysisRecord]) -> List[Dict]:
 
             slot_summary[sk] = {
                 "label": slabel,
-                "n_images": len(items),
+                "n_images": slot_img_counts[sk],
+                "n_bands": len(items),
                 "total_width_um": round(w_sum, 2),
                 "weighted_mean_um": round(w_mean, 2),
                 "location_std_um": round(loc_std, 2),
@@ -112,13 +125,13 @@ def aggregate_batches(records: List[ImageAnalysisRecord]) -> List[Dict]:
             }
 
         note = (
-            f"배치당 셀 수 N_cell={n_cells} (이미지 {n_images}장): 표준편차는 시편(셀) 간 편차가 아닌 "
-            "'동일 셀 단면 내 위치(이미지) 간 표준편차'입니다."
+            f"배치당 셀 수 N_cell={n_cells} (이미지 {n_images}장): 대칭 바이셀 상·하부 통합 집계 적용 "
+            "(표준편차는 시편 간 편차가 아닌 '동일 셀 단면 내 위치·층 간 표준편차'입니다)."
             if n_cells == 1
-            else f"배치당 셀 수 N_cell={n_cells}, 총 이미지 {n_images}장 (측정 폭 가중 평균 적용)."
+            else f"배치당 셀 수 N_cell={n_cells}, 총 이미지 {n_images}장: 대칭 바이셀 상·하부 통합 및 측정 폭 가중 평균 적용."
         )
-        if n_unknown > 0:
-            note += f" [상·하부 미상 고배율 {n_unknown}장 별도 분리]"
+        if n_partial > 0:
+            note += f" [고배율 부분 단면 {n_partial}장 대칭 통합 반영]"
         if n_multicell > 0:
             note += f" [다층 적층 셀 {n_multicell}장은 Sheet 4에 별도 집계]"
 
@@ -127,6 +140,7 @@ def aggregate_batches(records: List[ImageAnalysisRecord]) -> List[Dict]:
                 "batch_id": batch_id,
                 "n_cells": n_cells,
                 "n_images": n_images,
+                "n_partial": n_partial,
                 "n_unknown": n_unknown,
                 "n_multicell": n_multicell,
                 "total_valid_width_um": round(total_valid_width, 2),

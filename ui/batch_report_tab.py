@@ -41,9 +41,9 @@ class BatchReportTab(QWidget):
         # ---- 1. Batch Summary Table ----
         batch_box = QGroupBox("배치별 통합 요약 (유효 측정 폭 가중 평균 ± 셀 내 위치 간 표준편차)")
         batch_lay = QVBoxLayout(batch_box)
-        self.batch_table = QTableWidget(0, 8)
+        self.batch_table = QTableWidget(0, 9)
         self.batch_table.setHorizontalHeaderLabels([
-            "배치명", "셀/이미지", "유효폭(µm)", "상부양극(비식각)", "상부SE", "하부SE", "하부양극(비식각)", "평균LOD(µm)"
+            "배치명", "셀/이미지", "유효폭(µm)", "양극(비식각)", "양극(식각잔여)", "SE(통합)", "음극(통합)", "중심집전체", "평균LOD(µm)"
         ])
         self.batch_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         batch_lay.addWidget(self.batch_table)
@@ -122,12 +122,12 @@ class BatchReportTab(QWidget):
             self.batch_table.setItem(i, 0, QTableWidgetItem(b["batch_id"]))
             self.batch_table.setItem(i, 1, QTableWidgetItem(f"{b['n_cells']}셀 / {b['n_images']}장"))
             self.batch_table.setItem(i, 2, QTableWidgetItem(f"{b['total_valid_width_um']:.1f}"))
-            for col_i, sk in enumerate(["upper_cathode_intact", "upper_se", "lower_se", "lower_cathode_intact"], start=3):
+            for col_i, sk in enumerate(["cathode_intact", "cathode_etched", "se", "anode", "center_cc"], start=3):
                 sd = b["slots"][sk]
                 txt = "-" if sd["weighted_mean_um"] is None else f"{sd['weighted_mean_um']:.1f} ± {sd['location_std_um']:.1f}"
                 self.batch_table.setItem(i, col_i, QTableWidgetItem(txt))
             lod_txt = "-" if b["mean_lod_um"] is None else f"{b['mean_lod_um']:.2f}"
-            self.batch_table.setItem(i, 7, QTableWidgetItem(lod_txt))
+            self.batch_table.setItem(i, 8, QTableWidgetItem(lod_txt))
             notes.append(f"[{b['batch_id']}] {b['stat_note']}")
         self.lbl_stat_note.setText("\n".join(notes) if notes else "집계 대상 이미지가 없습니다.")
 

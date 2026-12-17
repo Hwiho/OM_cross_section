@@ -4,16 +4,28 @@ from typing import Dict, List
 
 import numpy as np
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox, QTabWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QMainWindow,
+    QMessageBox,
+    QTabWidget,
+)
 
-from app_config import get_default_save_dir
+from app_config import get_default_save_dir, load_machine_config, save_machine_config
 from core.image_io import list_images_in_directory, load_microscope_image
 from core.models import ImageAnalysisRecord
 from core.pipeline import analyze_image_file
 from core.profile_analyzer import analyze_profiles
 from core.qc_validator import evaluate_qc
 from reporting.multi_batch_comparator import load_project_records
+from plugins.dl_arch import get_gpu_status_info
 from plugins.ml_boundary_plugin import PLUGIN_REGISTRY
+from plugins.train_dl_gpu import train_dl_gpu_from_projects
+from plugins.train_ml_plugin import train_ml_plugin_from_projects
 from ui.batch_report_tab import BatchReportTab
 from ui.inspector_tab import InspectorTab
 
@@ -65,7 +77,15 @@ class MainWindow(QMainWindow):
         m_file.addAction(act_merge_proj)
 
         m_plugin = mb.addMenu("플러그인 (Phase 3)")
-        act_ml = QAction("선택형 경량 ML 플러그인 상태 확인", self)
+        act_dev = QAction("이 컴퓨터의 연산 장치 / ML 엔진 설정...", self)
+        act_dev.triggered.connect(self._on_machine_config_dialog)
+        m_plugin.addAction(act_dev)
+
+        act_train = QAction("현재 프로젝트로 ML/GPU 학습 실행", self)
+        act_train.triggered.connect(self._on_train_ml)
+        m_plugin.addAction(act_train)
+
+        act_ml = QAction("선택형 ML 플러그인 상태 확인", self)
         act_ml.triggered.connect(self._on_plugin_info)
         m_plugin.addAction(act_ml)
 
@@ -130,16 +150,85 @@ class MainWindow(QMainWindow):
         self.inspector_tab.set_data(self.records, self.images)
         self.batch_tab.set_data(self.records, self.images)
 
+    def _on_machine_config_dialog(self) -> None:
+        gs = get_gpu_status_info()
+        mcfg = load_machine_config()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("이 컴퓨터의 연산 장치 / ML 엔진 설정")
+        form = QFormLayout(dlg)
+
+        dev_cb = QComboBox()
+        for o in gs["device_options"]:
+            dev_cb.addItem(o["label"], o["id"])
+        idx = dev_cb.findData(mcfg["compute_device"])
+        if idx >= 0:
+            dev_cb.setCurrentIndex(idx)
+        form.addRow("연산 장치:", dev_cb)
+
+        eng_cb = QComboBox()
+        for o in gs["train_engine_options"]:
+            eng_cb.addItem(o["label"], o["id"])
+        idx = eng_cb.findData(mcfg["train_engine"])
+        if idx >= 0:
+            eng_cb.setCurrentIndex(idx)
+        form.addRow("학습 엔진:", eng_cb)
+
+        inf_cb = QComboBox()
+        for o in gs["inference_backend_options"]:
+            inf_cb.addItem(o["label"], o["id"])
+        idx = inf_cb.findData(mcfg["inference_backend"])
+        if idx >= 0:
+            inf_cb.setCurrentIndex(idx)
+        form.addRow("추론 백엔드:", inf_cb)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        form.addRow(btns)
+
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            save_machine_config({
+                "compute_device": dev_cb.currentData(),
+                "train_engine": eng_cb.currentData(),
+                "inference_backend": inf_cb.currentData(),
+            })
+
+    def _on_train_ml(self) -> None:
+        if not self.records:
+            QMessageBox.warning(self, "학습 불가", "먼저 검수된 이미지 프로젝트를 불러오세요.")
+            return
+        mcfg = load_machine_config()
+        gs = get_gpu_status_info()
+        engine = mcfg["train_engine"]
+        if engine == "auto":
+            engine = "dl_2dfpn" if gs["torch_installed"] else "sklearn_cpu"
+        tmp_proj = get_default_save_dir() / ".tmp_gui_train_project.json"
+        tmp_proj.write_text(
+            json.dumps({"version": "2.1", "records": [r.to_project_dict() for r in self.records]}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        try:
+            if engine == "sklearn_cpu":
+                res = train_ml_plugin_from_projects([tmp_proj])
+                QMessageBox.information(self, "학습 완료", f"경량 CPU GBDT 학습 완료 ({res['n_images']}장, MAE={res['mae_after_um']} μm)")
+            else:
+                res = train_dl_gpu_from_projects([tmp_proj], epochs=50, device=mcfg["compute_device"])
+                QMessageBox.information(
+                    self, "GPU 딥러닝 학습 완료",
+                    f"장치: {res['device_label']}\n이미지: {res['n_images']}장 | MAE: {res['mae_um']} μm\nONNX: {res['onnx_path']}",
+                )
+        finally:
+            tmp_proj.unlink(missing_ok=True)
+
     def _on_plugin_info(self) -> None:
+        gs = get_gpu_status_info()
+        mcfg = load_machine_config()
         avail = PLUGIN_REGISTRY.available_plugins()
-        if not avail:
-            QMessageBox.information(
-                self,
-                "Phase 3 ML 플러그인",
-                "현재 설치된 선택형 ML 플러그인이 없습니다.\n"
-                "코어 앱은 딥러닝 없이 경량 고전 DP + 스플라인 엔진으로 정상 동작하며,\n"
-                "실사용 검수 데이터 30~50장 축적 후 Phase 3 플러그인을 연동할 수 있습니다.",
-            )
-        else:
-            names = ", ".join(p.name for p in avail)
-            QMessageBox.information(self, "Phase 3 ML 플러그인", f"활성 플러그인: {names}")
+        names = ", ".join(p.name for p in avail) if avail else "없음 (미학습)"
+        QMessageBox.information(
+            self,
+            "Phase 3 ML / GPU 상태",
+            f"감지된 가속기: {gs['device_label']}\n"
+            f"이 컴퓨터 설정: 장치={mcfg['compute_device']}, 엔진={mcfg['train_engine']}, 추론={mcfg['inference_backend']}\n"
+            f"활성 학습 모델: {names}",
+        )

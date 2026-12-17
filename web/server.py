@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
-from app_config import BOUNDARY_COLORS, STACK_PRESETS, get_default_save_dir
+from app_config import BOUNDARY_COLORS, STACK_PRESETS, get_default_save_dir, load_machine_config, save_machine_config
 from core.boundary_finder import find_initial_boundaries
 from core.image_io import list_images_in_directory
 from core.models import BoundarySpline, ImageAnalysisRecord, PolygonROI, RectROI
@@ -18,7 +18,10 @@ from core.pipeline import analyze_image_file
 from core.profile_analyzer import analyze_profiles, estimate_cutting_angle_reference
 from core.qc_validator import evaluate_qc
 from core.scale_manager import calibrate_two_points
+from plugins.dl_arch import get_gpu_status_info
 from plugins.ml_boundary_plugin import PLUGIN_REGISTRY
+from plugins.train_dl_gpu import train_dl_gpu_from_projects
+from plugins.train_ml_plugin import train_ml_plugin_from_projects
 from reporting.batch_aggregator import aggregate_batches, evaluate_manual_agreement
 from reporting.excel_exporter import export_excel_report, export_profile_csv
 from reporting.multi_batch_comparator import load_project_records, save_batch_comparison_png
@@ -125,8 +128,62 @@ def create_web_app(
             "colors": BOUNDARY_COLORS,
             "presets": {k: v.display_name for k, v in STACK_PRESETS.items()},
             "ml_plugins": [p.name for p in PLUGIN_REGISTRY.available_plugins()],
+            "gpu_status": get_gpu_status_info(),
+            "machine_config": load_machine_config(),
             "records": [_serialize_record_brief(i, r) for i, r in enumerate(state["records"])],
         })
+
+    @app.route("/api/machine_config", methods=["POST"])
+    def api_machine_config():
+        body = request.get_json(force=True) or {}
+        cfg = save_machine_config(body)
+        return jsonify({"machine_config": cfg, "default_save_dir": str(get_default_save_dir())})
+
+    @app.route("/api/ml/train_gpu", methods=["POST"])
+    def api_train_gpu():
+        body = request.get_json(force=True) or {}
+        mcfg = load_machine_config()
+        epochs = int(body.get("epochs", 50))
+        device = str(body.get("device") or mcfg.get("compute_device", "auto"))
+        engine = str(body.get("engine") or mcfg.get("train_engine", "auto"))
+        if not state["records"]:
+            return jsonify({"error": "학습할 이미지가 로드되어 있지 않습니다."}), 400
+
+        gpu_info = get_gpu_status_info()
+        if engine == "auto":
+            engine = "dl_2dfpn" if gpu_info["torch_installed"] else "sklearn_cpu"
+
+        tmp_proj = Path(get_default_save_dir()) / ".tmp_web_train_project.json"
+        tmp_proj.write_text(
+            json.dumps({"version": "2.1", "records": [r.to_project_dict() for r in state["records"]]}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        try:
+            if engine == "sklearn_cpu":
+                sk_res = train_ml_plugin_from_projects([tmp_proj])
+                res = {
+                    "engine": "sklearn_cpu",
+                    "device": "cpu",
+                    "device_label": "CPU (Scikit-Learn GBDT)",
+                    "n_images": sk_res["n_images"],
+                    "mae_um": sk_res["mae_after_um"],
+                    "model_path": sk_res["model_path"],
+                }
+            else:
+                dl_res = train_dl_gpu_from_projects([tmp_proj], epochs=epochs, device=device)
+                res = {
+                    "engine": "dl_2dfpn",
+                    "device": dl_res["device"],
+                    "device_label": dl_res["device_label"],
+                    "n_images": dl_res["n_images"],
+                    "epochs": dl_res["epochs"],
+                    "mae_um": dl_res["mae_um"],
+                    "model_path": dl_res["onnx_path"],
+                }
+        finally:
+            tmp_proj.unlink(missing_ok=True)
+        res["ml_plugins"] = [p.name for p in PLUGIN_REGISTRY.available_plugins()]
+        return jsonify(res)
 
     @app.route("/api/load_folder", methods=["POST"])
     def api_load_folder():
@@ -247,9 +304,9 @@ def create_web_app(
         if action == "redetect" and img is not None and rec.scale is not None:
             rec.boundaries = find_initial_boundaries(img, rec.scale.um_per_px, preset_id=rec.preset_id)
         elif action == "ml_predict" and img is not None and rec.scale is not None:
-            avail = PLUGIN_REGISTRY.available_plugins()
-            if avail:
-                rec.boundaries = avail[0].predict_boundaries(img, rec.scale.um_per_px, preset_id=rec.preset_id)
+            plugin = PLUGIN_REGISTRY.select_plugin()
+            if plugin is not None:
+                rec.boundaries = plugin.predict_boundaries(img, rec.scale.um_per_px, preset_id=rec.preset_id)
         elif action == "add_boundary" and len(rec.boundaries) >= 2:
             xs = np.linspace(0.0, max(1.0, float(rec.width - 1)), 15)
             gaps = [(float(np.mean(rec.boundaries[i + 1].evaluate(xs) - rec.boundaries[i].evaluate(xs))), i) for i in range(len(rec.boundaries) - 1)]

@@ -73,13 +73,11 @@ def save_batch_comparison_png(batch_summaries: List[Dict], out_path: str | Path)
         return out_p
 
     slot_keys = [
-        ("upper_cathode_intact", "상부양극(비식각)"),
-        ("upper_se", "상부SE"),
-        ("upper_anode", "상부음극"),
+        ("cathode_intact", "양극(비식각)"),
+        ("cathode_etched", "양극(식각잔여)"),
+        ("se", "고체전해질 SE"),
+        ("anode", "음극"),
         ("center_cc", "중심집전체"),
-        ("lower_anode", "하부음극"),
-        ("lower_se", "하부SE"),
-        ("lower_cathode_intact", "하부양극(비식각)"),
     ]
 
     n_batches = len(batch_summaries)
@@ -110,7 +108,7 @@ def save_batch_comparison_png(batch_summaries: List[Dict], out_path: str | Path)
     ax1.set_xticks(x)
     ax1.set_xticklabels([lbl for _, lbl in slot_keys], fontsize=9)
     ax1.set_ylabel("가중 평균 두께 ± 위치 SD (μm)")
-    ax1.set_title("배치별 층 두께 비교 (유효 측정 폭 가중 평균 ± 셀 내 위치 간 표준편차)")
+    ax1.set_title("배치별 층 두께 비교 (대칭 바이셀 상·하부 통합, 유효 폭 가중 평균 ± 위치 SD)")
     ax1.grid(True, axis="y", alpha=0.3)
     ax1.legend(loc="best", fontsize=8)
 

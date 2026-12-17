@@ -62,6 +62,18 @@
         <button onclick="saveProject()">저장(.json)</button>
       </div>
     </div>
+    <div class="card">
+      <h3>컴퓨터별 연산 장치 &amp; Phase 3 ML</h3>
+      <div id="gpuStatusLbl" style="font-size:11px;color:#333;margin-bottom:4px;">가속기 확인 중...</div>
+      <div class="row"><span>장치:</span><select id="devSel" style="flex:1" onchange="saveMachineCfg()"></select></div>
+      <div class="row"><span>엔진:</span><select id="engSel" style="flex:1" onchange="saveMachineCfg()"></select></div>
+      <div class="row"><span>추론:</span><select id="infSel" style="flex:1" onchange="saveMachineCfg()"></select></div>
+      <div class="row">
+        <span>Epochs:</span><input id="gpuEpochs" type="number" value="50" min="5" max="300" style="width:58px">
+        <button id="btnTrainGPU" class="btn-primary" onclick="trainGPUModel()" title="수동 스플라인 검수 후 실행하세요">선택 설정으로 학습</button>
+      </div>
+      <div id="gpuTrainMsg" style="font-size:11px;color:#1f4e78;"></div>
+    </div>
     <div style="flex:1; overflow-y:auto;">
       <table id="imgTable">
         <thead><tr><th>포함</th><th>파일명</th><th>배율</th><th>QC</th></tr></thead>
@@ -132,7 +144,7 @@
     <div class="card">
       <h3>배치별 통합 요약 (유효 측정 폭 가중 평균 ± 셀 내 위치 간 표준편차)</h3>
       <table id="batchTable">
-        <thead><tr><th>배치명</th><th>셀/이미지</th><th>유효폭(μm)</th><th>상부양극(비식각)</th><th>상부SE</th><th>하부SE</th><th>하부양극(비식각)</th><th>평균LOD</th></tr></thead>
+        <thead><tr><th>배치명</th><th>셀/이미지</th><th>유효폭(μm)</th><th>양극(비식각)</th><th>양극(식각잔여)</th><th>SE(통합)</th><th>음극(통합)</th><th>중심집전체</th><th>평균LOD</th></tr></thead>
         <tbody></tbody>
       </table>
       <div id="batchNote" style="margin-top:6px;font-size:12px;color:#444;"></div>
@@ -213,6 +225,27 @@ async function init() {
     pSel.appendChild(opt);
   }
   document.getElementById("btnML").disabled = appState.ml_plugins.length === 0;
+  const gs = appState.gpu_status || {};
+  const mcfg = appState.machine_config || {};
+  const mTxt = appState.ml_plugins.length ? `활성 모델: ${appState.ml_plugins[0]}` : "모델: 미학습 (검수 후 학습 가능)";
+  document.getElementById("gpuStatusLbl").textContent = `${mTxt}`;
+
+  const fillOpts = (elId, opts, selectedVal) => {
+    const el = document.getElementById(elId);
+    el.innerHTML = "";
+    (opts || []).forEach(o => {
+      const opt = document.createElement("option");
+      opt.value = o.id;
+      opt.textContent = o.label;
+      opt.disabled = !o.available;
+      el.appendChild(opt);
+    });
+    if (selectedVal) el.value = selectedVal;
+  };
+  fillOpts("devSel", gs.device_options, mcfg.compute_device || "auto");
+  fillOpts("engSel", gs.train_engine_options, mcfg.train_engine || "auto");
+  fillOpts("infSel", gs.inference_backend_options, mcfg.inference_backend || "auto");
+  document.getElementById("btnTrainGPU").disabled = !(gs.torch_installed || gs.sklearn_installed);
   renderImageTable();
   resizeCanvas();
   if (appState.records.length > 0) selectRecord(0);
@@ -460,6 +493,34 @@ async function saveProject() {
   alert("저장 완료: " + d.saved);
 }
 
+async function saveMachineCfg() {
+  const payload = {
+    compute_device: document.getElementById("devSel").value,
+    train_engine: document.getElementById("engSel").value,
+    inference_backend: document.getElementById("infSel").value,
+  };
+  await fetch("/api/machine_config", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
+  });
+  document.getElementById("gpuTrainMsg").textContent = `이 컴퓨터 설정 저장됨 (${payload.compute_device} / ${payload.train_engine})`;
+}
+
+async function trainGPUModel() {
+  const epochs = parseInt(document.getElementById("gpuEpochs").value || "50", 10);
+  const device = document.getElementById("devSel").value;
+  const engine = document.getElementById("engSel").value;
+  const msgEl = document.getElementById("gpuTrainMsg");
+  msgEl.textContent = `학습 중 (${engine}, ${device}, ${epochs} epochs)... 잠시 기다려 주세요.`;
+  const res = await fetch("/api/ml/train_gpu", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ epochs, device, engine })
+  });
+  const d = await res.json();
+  if (d.error) { msgEl.textContent = "오류: " + d.error; return; }
+  msgEl.textContent = `학습 완료 (${d.engine} / ${d.device_label}, ${d.n_images}장, MAE=${d.mae_um} μm)`;
+  await init();
+}
+
 async function refreshBatchSummary() {
   const res = await fetch("/api/batch/summary");
   const data = await res.json();
@@ -470,8 +531,8 @@ async function refreshBatchSummary() {
     const fmt = k => b.slots[k] && b.slots[k].weighted_mean_um != null ? `${b.slots[k].weighted_mean_um}±${b.slots[k].location_std_um}` : "-";
     const tr = document.createElement("tr");
     tr.innerHTML = `<td>${b.batch_id}</td><td>${b.n_cells}셀/${b.n_images}장</td><td>${b.total_valid_width_um}</td>
-      <td>${fmt("upper_cathode_intact")}</td><td>${fmt("upper_se")}</td><td>${fmt("lower_se")}</td>
-      <td>${fmt("lower_cathode_intact")}</td><td>${b.mean_lod_um ?? "-"}</td>`;
+      <td>${fmt("cathode_intact")}</td><td>${fmt("cathode_etched")}</td><td>${fmt("se")}</td>
+      <td>${fmt("anode")}</td><td>${fmt("center_cc")}</td><td>${b.mean_lod_um ?? "-"}</td>`;
     tb.appendChild(tr);
     notes.push(`[${b.batch_id}] ${b.stat_note}`);
   });

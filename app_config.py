@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -7,10 +8,45 @@ import matplotlib.pyplot as plt
 
 APP_DIR = Path(__file__).resolve().parent
 CALIBRATION_PRESETS_PATH = APP_DIR / "calibration_presets.json"
+LOCAL_MACHINE_CONFIG_PATH = APP_DIR / "local_machine_config.json"
+
+DEFAULT_MACHINE_CONFIG = {
+    "compute_device": "auto",       # "auto" | "cuda" | "mps" | "cpu"
+    "train_engine": "auto",         # "auto" | "dl_2dfpn" | "sklearn_cpu"
+    "inference_backend": "auto",    # "auto" | "onnx" | "torch" | "sklearn"
+    "custom_save_dir": "",
+}
+
+
+def load_machine_config(config_path: Path = LOCAL_MACHINE_CONFIG_PATH) -> Dict[str, str]:
+    """Load per-computer local settings (gitignored so each computer keeps its own hardware choice)."""
+    cfg = dict(DEFAULT_MACHINE_CONFIG)
+    if config_path.exists():
+        try:
+            saved = json.loads(config_path.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                for k in DEFAULT_MACHINE_CONFIG:
+                    if k in saved and saved[k] is not None:
+                        cfg[k] = str(saved[k])
+        except Exception:
+            pass
+    return cfg
+
+
+def save_machine_config(updates: Dict[str, str], config_path: Path = LOCAL_MACHINE_CONFIG_PATH) -> Dict[str, str]:
+    cfg = load_machine_config(config_path)
+    for k, v in updates.items():
+        if k in DEFAULT_MACHINE_CONFIG and v is not None:
+            cfg[k] = str(v)
+    config_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    return cfg
 
 
 def get_default_save_dir() -> Path:
-    """Return default save/export directory (~/LGES if available, else parent LGES folder)."""
+    """Return default save/export directory (custom per-computer dir, else ~/LGES)."""
+    custom = load_machine_config().get("custom_save_dir", "").strip()
+    if custom:
+        return Path(custom)
     home_lges = Path.home() / "LGES"
     if home_lges.exists():
         return home_lges
@@ -106,12 +142,12 @@ STACK_PRESETS: Dict[str, StackPreset] = {
     ),
     "partial_unknown": StackPreset(
         preset_id="partial_unknown",
-        display_name="고배율 부분 단면 (상·하부 미상)",
+        display_name="고배율 부분 단면 (대칭 통합·상하 무관)",
         boundary_names=["P1", "P2", "P3", "P4"],
         layers=[
-            LayerSpec("unknown_outer", "미상 외곽층(양극)", etch_target=True),
-            LayerSpec("unknown_se", "미상 SE", is_centerline_ref=True),
-            LayerSpec("unknown_inner", "미상 내측층(음극)"),
+            LayerSpec("unknown_outer", "외곽 양극", etch_target=True),
+            LayerSpec("unknown_se", "고체전해질 SE", is_centerline_ref=True),
+            LayerSpec("unknown_inner", "내측 음극"),
         ],
         allow_dynamic_boundaries=True,
     ),
@@ -139,13 +175,9 @@ STACK_PRESETS: Dict[str, StackPreset] = {
 }
 
 STANDARD_BICELL_REPORT_SLOTS = [
-    ("upper_cathode_intact", "상부 양극(비식각)"),
-    ("upper_cathode_etched", "상부 양극(식각잔여)"),
-    ("upper_se", "상부 SE"),
-    ("upper_anode", "상부 음극"),
+    ("cathode_intact", "양극(비식각·통합)"),
+    ("cathode_etched", "양극(식각잔여·통합)"),
+    ("se", "고체전해질 SE(통합)"),
+    ("anode", "음극(통합)"),
     ("center_cc", "중심 음극집전체"),
-    ("lower_anode", "하부 음극"),
-    ("lower_se", "하부 SE"),
-    ("lower_cathode_intact", "하부 양극(비식각)"),
-    ("lower_cathode_etched", "하부 양극(식각잔여)"),
 ]
