@@ -33,24 +33,9 @@ class BoundarySpline:
     name: str
     control_points: List[Tuple[float, float]] = field(default_factory=list)
 
-    def evaluate(self, xs: np.ndarray) -> np.ndarray:
-        if not self.control_points:
-            return np.zeros_like(xs, dtype=np.float64)
-        pts = sorted(self.control_points, key=lambda p: p[0])
-        # Deduplicate x values
-        uniq_x, uniq_y = [], []
-        for px, py in pts:
-            if not uniq_x or px > uniq_x[-1] + 1e-4:
-                uniq_x.append(float(px))
-                uniq_y.append(float(py))
-        if len(uniq_x) == 1:
-            return np.full_like(xs, uniq_y[0], dtype=np.float64)
-        interp = PchipInterpolator(np.array(uniq_x), np.array(uniq_y), extrapolate=True)
-        return np.asarray(interp(xs), dtype=np.float64)
-
-    def derivative(self, xs: np.ndarray) -> np.ndarray:
+    def build_interpolator(self) -> Optional[PchipInterpolator]:
         if len(self.control_points) < 2:
-            return np.zeros_like(xs, dtype=np.float64)
+            return None
         pts = sorted(self.control_points, key=lambda p: p[0])
         uniq_x, uniq_y = [], []
         for px, py in pts:
@@ -58,9 +43,22 @@ class BoundarySpline:
                 uniq_x.append(float(px))
                 uniq_y.append(float(py))
         if len(uniq_x) < 2:
+            return None
+        return PchipInterpolator(np.array(uniq_x), np.array(uniq_y), extrapolate=True)
+
+    def evaluate(self, xs: np.ndarray) -> np.ndarray:
+        if not self.control_points:
             return np.zeros_like(xs, dtype=np.float64)
-        interp = PchipInterpolator(np.array(uniq_x), np.array(uniq_y), extrapolate=True).derivative()
+        interp = self.build_interpolator()
+        if interp is None:
+            return np.full_like(xs, float(self.control_points[0][1]), dtype=np.float64)
         return np.asarray(interp(xs), dtype=np.float64)
+
+    def derivative(self, xs: np.ndarray) -> np.ndarray:
+        interp = self.build_interpolator()
+        if interp is None:
+            return np.zeros_like(xs, dtype=np.float64)
+        return np.asarray(interp.derivative()(xs), dtype=np.float64)
 
 
 @dataclass

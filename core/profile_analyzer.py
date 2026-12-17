@@ -16,27 +16,31 @@ from core.models import (
 )
 
 
-def _intersect_normal_with_spline(
-    cx: float,
-    cy: float,
-    nx: float,
-    ny: float,
+def _intersect_normal_with_spline_vec(
+    cx: np.ndarray,
+    cy: np.ndarray,
+    nx: np.ndarray,
+    ny: np.ndarray,
     spline: BoundarySpline,
-    u_init: float,
-) -> float:
-    """Solve c_y + u * n_y = spline(c_x + u * n_x) via 4 Newton iterations (sub-0.01 px accuracy)."""
-    u = u_init
+    u_init: np.ndarray,
+) -> np.ndarray:
+    """Vectorized 4-iteration Newton solver for c_y + u * n_y = spline(c_x + u * n_x)."""
+    interp = spline.build_interpolator()
+    if interp is None:
+        return u_init.copy()
+    dinterp = interp.derivative()
+    u = u_init.copy()
     for _ in range(4):
         x = cx + u * nx
-        y_s = float(spline.evaluate(np.array([x]))[0])
-        dy_dx = float(spline.derivative(np.array([x]))[0])
+        y_s = interp(x)
+        dy_dx = dinterp(x)
         f = (cy + u * ny) - y_s
         df = ny - dy_dx * nx
-        if abs(df) < 1e-6:
-            break
-        step = f / df
+        valid = np.abs(df) >= 1e-6
+        step = np.zeros_like(u)
+        step[valid] = f[valid] / df[valid]
         u -= step
-        if abs(step) < 1e-4:
+        if np.max(np.abs(step)) < 1e-4:
             break
     return u
 
@@ -145,10 +149,7 @@ def analyze_profiles(record: ImageAnalysisRecord, t0_spec_um: Optional[float] = 
     for k, sp in enumerate(record.boundaries):
         y_init = sp.evaluate(cx_s)
         u_init = (y_init - cy_s) / np.maximum(ny, 0.2)
-        for j in range(len(s_px)):
-            u_mat[k, j] = _intersect_normal_with_spline(
-                cx_s[j], cy_s[j], nx[j], ny[j], sp, u_init[j]
-            )
+        u_mat[k] = _intersect_normal_with_spline_vec(cx_s, cy_s, nx, ny, sp, u_init)
         x_hit = cx_s + u_mat[k] * nx
         bnd_slopes[k] = sp.derivative(x_hit)
 

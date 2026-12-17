@@ -87,8 +87,8 @@ def main() -> int:
     if args.web:
         from web.server import create_web_app
         app = create_web_app(preload_project=args.preload_project)
-        print(f"Starting OM Cross-Section Web UI at http://{args.host}:{args.port}")
-        app.run(host=args.host, port=args.port, debug=False, use_reloader=False)
+        print(f"Starting OM Cross-Section Web UI at http://{args.host}:{args.port}", flush=True)
+        app.run(host=args.host, port=args.port, debug=False, use_reloader=False, threaded=True)
         return 0
 
     from PySide6.QtWidgets import QApplication
